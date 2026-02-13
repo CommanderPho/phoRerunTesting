@@ -1,0 +1,23 @@
+[project]
+name = "phoreruntesting"
+version = "0.1.0"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "pandas>=2.3.3",
+    "phopylslhelper",
+    "pyxdf>=1.17.3",
+    "rerun-notebook>=0.26.2",
+    "rerun-sdk==0.29.2",
+]
+
+[dependency-groups]
+dev = [
+    "cython>=3.2.4",
+    "ipykernel>=7.2.0",
+    "pyinstaller>=6.18.0",
+    "setuptools>=82.0.0",
+    "wheel>=0.46.3",
+]
+
+[tool.uv.sources]
+phopylslhelper = { path = "../PhoPyLSLhelper", editable = true }
