@@ -1,2 +1,5 @@
 EXTERNAL/desktop.ini
 rerun/EXAMPLES
+.cursor/rules/derived-cursor-rules.mdc
+EXTERNAL/outputs
+.cursorindexingignore*
