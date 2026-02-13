@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 import rerun as rr
 
+from phopylslhelper.core.data_modalities import DataModalityType
+
 modality_channels_dict = {'EEG': ['AF3', 'F7', 'F3', 'FC5', 'T7', 'P7', 'O1', 'O2', 'P8', 'T8', 'FC6', 'F4', 'F8', 'AF4'],
                         'MOTION': ['AccX', 'AccY', 'AccZ', 'GyroX', 'GyroY', 'GyroZ'],
                         'GENERIC': ['AF3', 'F7', 'F3', 'FC5', 'T7', 'P7', 'O1', 'O2', 'P8', 'T8', 'FC6', 'F4', 'F8', 'AF4'],
@@ -41,6 +43,7 @@ modality_sfreq_dict = {'EEG': 128, 'MOTION': 16,
 #         ('msg',): ChannelNormalizationMode.NONE,
 #     },
 # }
+
 
 
 
@@ -145,7 +148,12 @@ def _stream_numeric_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps
         return
     if len(time_stamps) != n_samples:
         time_stamps = time_stamps[:n_samples] if len(time_stamps) > n_samples else np.pad(time_stamps, (0, n_samples - len(time_stamps)), constant_values=np.nan)
-    channel_labels = _channel_labels_from_stream(stream, n_channels)
+
+    if known_channel_names is None:
+        channel_labels = _channel_labels_from_stream(stream, n_channels)
+    else:
+        assert len(known_channel_names) == n_channels
+
     for i in range(0, n_samples, step):
         t_sec = float(time_stamps[i] - t0)
         _set_time_sec(t_sec)
@@ -154,7 +162,7 @@ def _stream_numeric_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps
             rr.log(path, rr.Scalars(float(time_series[i, c])))
 
 
-def _stream_markers_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps: np.ndarray, t0: float) -> None:
+def _stream_markers_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps: np.ndarray, t0: float, known_channel_names=None, **kwargs) -> None:
     """Log an irregular (marker/event) stream as TextLog at each timestamp."""
     time_series = stream.get("time_series")
     if time_series is None or (hasattr(time_series, "__len__") and len(time_series) == 0):
@@ -171,6 +179,53 @@ def _stream_markers_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps
             rr.log(entity, rr.TextLog(text))
         else:
             rr.log_text_entry(entity, text)
+
+
+def _stream_numeric_to_rerun_imu_style(stream: Dict[str, Any], base_path: str, time_stamps: np.ndarray, t0: float, step: int, known_channel_names=None, **kwargs) -> None:
+    """Log a regular (numeric) stream as one entity with multiple scalar columns via send_columns (IMU-style), or row-wise when columnar API is unavailable (e.g. rerun 0.6)."""
+    time_series = np.asarray(stream["time_series"])
+    if time_series.ndim == 1:
+        time_series = time_series[:, np.newaxis]
+    n_samples, n_channels = time_series.shape
+    try:
+        time_series = np.asarray(time_series, dtype=float)
+    except (ValueError, TypeError):
+        return
+    if len(time_stamps) != n_samples:
+        time_stamps = time_stamps[:n_samples] if len(time_stamps) > n_samples else np.pad(time_stamps, (0, n_samples - len(time_stamps)), constant_values=np.nan)
+        
+    assert known_channel_names is not None
+    # channel_labels = _channel_labels_from_stream(stream, n_channels)
+    channel_labels = known_channel_names
+    assert len(channel_labels) == n_channels
+    time_sec_rel = (time_stamps - t0).astype(float) ## Convert to releative for some reason?
+    if step > 1:
+        time_sec_rel = time_sec_rel[::step]
+        time_series = time_series[::step]
+        time_stamps = time_stamps[::step]
+        n_samples = time_series.shape[0]
+    if hasattr(rr, "TimeColumn") and hasattr(rr, "send_columns") and hasattr(rr, "Scalars"):
+        
+        channel_df = pd.DataFrame({label: time_series[:, c] for c, label in enumerate(channel_labels)})
+        channel_df['t'] = time_stamps
+        # channel_df['t_rel'] = time_sec_rel
+        
+
+        # # Extract gyroscope data (x, y, z axes) and log it to a single entity.
+        # gyro = channel_df[["gyro.x", "gyro.y", "gyro.z"]]
+        # rr.send_columns("/gyroscope", indexes=[times], columns=rr.Scalars.columns(scalars=gyro))
+
+        data = channel_df[channel_labels] ## just the data columns
+
+        times = rr.TimeColumn("timestamp", timestamp=channel_df['t'])
+        # times = rr.TimeColumn("time_sec", duration=time_sec)
+        rr.send_columns(base_path, indexes=[times], columns=rr.Scalars.columns(scalars=data))
+
+    else:
+        for i in range(n_samples):
+            _set_time_sec(float(time_sec[i]))
+            for c in range(n_channels):
+                rr.log_scalar(f"{base_path}/{channel_labels[c]}", float(time_series[i, c]))
 
 
 def stream_xdf_to_rerun_imu_style(data: Union[Tuple[List[Dict], Dict], Any], *, save_path: Optional[Union[Path, str]] = None, spawn: bool = True, step: int = 1, stream_names: Optional[List[str]] = None) -> None:
@@ -218,54 +273,14 @@ def stream_xdf_to_rerun_imu_style(data: Union[Tuple[List[Dict], Dict], Any], *, 
         safe_name = _sanitize_entity_name(name)
         base_path = f"xdf/{safe_name}"
 
+        curr_data_modality_type: DataModalityType = DataModalityType.get_stream_name_to_modality_dict()[name]
+        known_channel_names = modality_channels_dict.get(curr_data_modality_type.name, ['msg'])
+
         if fs == 0:
-            _stream_markers_to_rerun(stream, base_path, time_stamps, t0)
+            _stream_markers_to_rerun(stream, base_path, time_stamps, t0, known_channel_names=known_channel_names)
         else:
-            _stream_numeric_to_rerun_imu_style(stream, base_path, time_stamps, t0, step)
+            _stream_numeric_to_rerun_imu_style(stream, base_path, time_stamps, t0, step, known_channel_names=known_channel_names)
     ## END for stream in streams...
-
-
-def _stream_numeric_to_rerun_imu_style(stream: Dict[str, Any], base_path: str, time_stamps: np.ndarray, t0: float, step: int) -> None:
-    """Log a regular (numeric) stream as one entity with multiple scalar columns via send_columns (IMU-style), or row-wise when columnar API is unavailable (e.g. rerun 0.6)."""
-    time_series = np.asarray(stream["time_series"])
-    if time_series.ndim == 1:
-        time_series = time_series[:, np.newaxis]
-    n_samples, n_channels = time_series.shape
-    try:
-        time_series = np.asarray(time_series, dtype=float)
-    except (ValueError, TypeError):
-        return
-    if len(time_stamps) != n_samples:
-        time_stamps = time_stamps[:n_samples] if len(time_stamps) > n_samples else np.pad(time_stamps, (0, n_samples - len(time_stamps)), constant_values=np.nan)
-    channel_labels = _channel_labels_from_stream(stream, n_channels)
-    time_sec_rel = (time_stamps - t0).astype(float) ## Convert to releative for some reason?
-    if step > 1:
-        time_sec_rel = time_sec_rel[::step]
-        time_series = time_series[::step]
-        time_stamps = time_stamps[::step]
-        n_samples = time_series.shape[0]
-    if hasattr(rr, "TimeColumn") and hasattr(rr, "send_columns") and hasattr(rr, "Scalars"):
-        
-        channel_df = pd.DataFrame({label: time_series[:, c] for c, label in enumerate(channel_labels)})
-        channel_df['t'] = time_stamps
-        # channel_df['t_rel'] = time_sec_rel
-        
-
-        # # Extract gyroscope data (x, y, z axes) and log it to a single entity.
-        # gyro = channel_df[["gyro.x", "gyro.y", "gyro.z"]]
-        # rr.send_columns("/gyroscope", indexes=[times], columns=rr.Scalars.columns(scalars=gyro))
-
-        data = channel_df[channel_labels] ## just the data columns
-
-        times = rr.TimeColumn("timestamp", timestamp=channel_df['t'])
-        # times = rr.TimeColumn("time_sec", duration=time_sec)
-        rr.send_columns(base_path, indexes=[times], columns=rr.Scalars.columns(scalars=data))
-
-    else:
-        for i in range(n_samples):
-            _set_time_sec(float(time_sec[i]))
-            for c in range(n_channels):
-                rr.log_scalar(f"{base_path}/{channel_labels[c]}", float(time_series[i, c]))
 
 
 def main() -> None:
