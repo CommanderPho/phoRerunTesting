@@ -89,7 +89,7 @@ def _channel_labels_from_stream(stream: Dict[str, Any], n_channels: int) -> List
         pass
     return [f"ch_{c}" for c in range(n_channels)]
 
-def _stream_numeric_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps: np.ndarray, t0: float, step: int) -> None:
+def _stream_numeric_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps: np.ndarray, t0: float, step: int, known_channel_names=None, **kwargs) -> None:
     """Log a regular (numeric) stream as Scalars per channel."""
     time_series = np.asarray(stream["time_series"])
     if time_series.ndim == 1:
@@ -113,6 +113,7 @@ def _stream_numeric_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps
         for c in range(n_channels):
             path = f"{base_path}/{channel_labels[c]}"
             rr.log(path, rr.Scalars(float(time_series[i, c])))
+
 
 def _stream_markers_to_rerun(stream: Dict[str, Any], base_path: str, time_stamps: np.ndarray, t0: float, known_channel_names=None, **kwargs) -> None:
     """Log an irregular (marker/event) stream as TextLog at each timestamp."""
@@ -156,7 +157,13 @@ def _stream_numeric_to_rerun_imu_style(stream: Dict[str, Any], base_path: str, t
         time_stamps = time_stamps[::step]
         n_samples = time_series.shape[0]
     if hasattr(rr, "TimeColumn") and hasattr(rr, "send_columns") and hasattr(rr, "Scalars"):
-        
+                
+        # duration:
+        #     Used for relative times, like time_since_start. Must either be in seconds, [datetime.timedelta][], or [numpy.timedelta64][].
+        # timestamp:
+        #     Used for absolute time indices, like capture_time. Must either be in seconds since Unix epoch, [datetime.datetime][], or [numpy.datetime64][].
+            
+
         channel_df = pd.DataFrame({label: time_series[:, c] for c, label in enumerate(channel_labels)})
         channel_df['t'] = time_stamps
 
@@ -191,7 +198,7 @@ def _stream_numeric_to_rerun_imu_style(stream: Dict[str, Any], base_path: str, t
 
 
 ## MAIN:
-def stream_xdf_to_rerun(data: Union[Tuple[List[Dict], Dict], Any], *, save_path: Optional[Union[Path, str]] = None, spawn: bool = True, step: int = 1, stream_names: Optional[List[str]] = None) -> None:
+def stream_xdf_to_rerun(data: Union[Tuple[List[Dict], Dict], Any], *, save_path: Optional[Union[Path, str]] = None, spawn: bool = True, step: int = 1, stream_names: Optional[List[str]] = None, **kwargs) -> None:
     """Stream XDF-loaded data into a Rerun recording.
 
     Args:
@@ -234,9 +241,9 @@ def stream_xdf_to_rerun(data: Union[Tuple[List[Dict], Dict], Any], *, save_path:
         base_path = f"xdf/{safe_name}"
 
         if fs == 0:
-            _stream_markers_to_rerun(stream, base_path, time_stamps, t0)
+            _stream_markers_to_rerun(stream, base_path, time_stamps, t0, known_channel_names=stream_names, **kwargs)
         else:
-            _stream_numeric_to_rerun(stream, base_path, time_stamps, t0, step)
+            _stream_numeric_to_rerun(stream, base_path, time_stamps, t0, step, known_channel_names=stream_names, **kwargs)
 
 
 
@@ -258,9 +265,6 @@ def stream_xdf_to_rerun_imu_style(data: Union[Tuple[List[Dict], Dict], Any], *, 
         streams = getattr(data, "xdf_streams", None)
     if streams is None:
         raise TypeError("data must be (streams, header) or an object with .xdf_streams (e.g. LabRecorderXDF)")
-
-    if save_path is not None:
-        rr.save(str(save_path))
 
     for stream in streams:
         name = stream.get("info", {}).get("name")
@@ -294,6 +298,8 @@ def stream_xdf_to_rerun_imu_style(data: Union[Tuple[List[Dict], Dict], Any], *, 
         else:
             _stream_numeric_to_rerun_imu_style(stream, base_path, time_stamps, t0, step, **_main_fn_kwargs)
     ## END for stream in streams...
+    if save_path is not None:
+        rr.save(str(save_path))
 
 
 
@@ -340,7 +346,9 @@ class RerunConverter:
 
 
         streams, header = pyxdf.load_xdf(str(path), synchronize_clocks=True, handle_clock_resets=True, dejitter_timestamps=False, verbose=False)
-        
+        file_datetime: datetime = datetime.strptime(header['info']['datetime'][0], "%Y-%m-%dT%H:%M:%S%z").astimezone(timezone.utc) # '2025-09-11T17:04:20-0400' -> datetime.datetime(2025, 9, 11, 17, 4, 20, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=72000)))           
+
+
         ## INIT THE VIEWER:
         rr.init(application_id, spawn=spawn, **rr_init_kwargs)
         
