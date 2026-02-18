@@ -438,7 +438,7 @@ provides-extras = ["video"]
 
 [[package]]
 name = "phoreruntesting"
-version = "0.1.0"
+version = "0.1.1"
 source = { virtual = "." }
 dependencies = [
     { name = "pandas" },
@@ -470,7 +470,7 @@ requires-dist = [
     { name = "phopylslhelper", editable = "../PhoPyLSLhelper" },
     { name = "pyxdf", specifier = ">=1.17.3" },
     { name = "rerun-notebook", specifier = ">=0.26.2" },
-    { name = "rerun-sdk", specifier = "==0.29.2" },
+    { name = "rerun-sdk", specifier = ">=0.29.2" },
     { name = "scipy", specifier = ">=1.11" },
 ]
 provides-extras = ["video"]

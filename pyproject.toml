@@ -1,13 +1,13 @@
 [project]
 name = "phoreruntesting"
-version = "0.1.0"
+version = "0.1.1"
 requires-python = ">=3.10,<3.11"
 dependencies = [
     "pandas>=2.3.3",
     "phopylslhelper",
     "pyxdf>=1.17.3",
     "rerun-notebook>=0.26.2",
-    "rerun-sdk==0.29.2",
+    "rerun-sdk>=0.29.2",
     "scipy>=1.11",
 ]
 

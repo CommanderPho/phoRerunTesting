@@ -4,3 +4,5 @@ rerun/EXAMPLES
 EXTERNAL/outputs
 .cursorindexingignore*
 **/.cursorignore*
+**/__pycache__
+.specstory
